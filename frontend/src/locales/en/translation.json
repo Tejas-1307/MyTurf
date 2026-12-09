@@ -1,0 +1,26 @@
+{
+  "app": {
+    "name": "TurfOS",
+    "tagline": "Turf Business Operating System",
+    "offlineBanner": "You are offline. Changes cannot be saved until connection is restored."
+  },
+  "nav": {
+    "overview": "Overview",
+    "calendar": "Calendar",
+    "bookings": "Bookings",
+    "customers": "Customers",
+    "venues": "Venues & Grounds",
+    "payments": "Payments",
+    "reports": "Reports",
+    "staff": "Staff",
+    "settings": "Settings"
+  },
+  "common": {
+    "language": "Language",
+    "status": "Status",
+    "online": "Online",
+    "offline": "Offline",
+    "apiConnected": "API Connected",
+    "loading": "Loading..."
+  }
+}

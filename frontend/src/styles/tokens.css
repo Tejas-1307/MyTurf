@@ -1,0 +1,163 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-forest: #18330C;
+  --color-olive: #5D7C39;
+  --color-sage: #7EA467;
+  --color-stone: #889491;
+  --color-mist: #B2B9B5;
+
+  --app-bg: #F7F8F6;
+  --surface-primary: #FFFFFF;
+  --surface-secondary: #F1F4EF;
+  --text-primary: #172417;
+  --text-secondary: #687568;
+  --border-default: #E2E7E0;
+  --brand-primary: #173F1D;
+  --brand-hover: #24552A;
+
+  --font-primary: "Manrope", "Noto Sans Devanagari", system-ui, sans-serif;
+
+  --motion-fast: 140ms;
+  --motion-normal: 200ms;
+  --motion-drawer: 260ms;
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dark {
+  --app-bg: #101510;
+  --surface-primary: #171E18;
+  --surface-secondary: #202A21;
+  --text-primary: #F0F4EF;
+  --text-secondary: #B0BCAF;
+  --border-default: #303B31;
+  --brand-primary: #80B887;
+  --brand-hover: #9ACA9F;
+}
+
+body {
+  font-family: var(--font-primary);
+  background-color: var(--app-bg);
+  color: var(--text-primary);
+  transition: background-color 150ms ease, color 150ms ease;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Automatic dark mode surface & form adaptation */
+.dark .bg-white {
+  background-color: var(--surface-primary) !important;
+}
+
+.dark .bg-\[\#FAFAFA\],
+.dark .bg-\[\#F8F9F7\] {
+  background-color: var(--app-bg) !important;
+}
+
+.dark .text-brand-forest {
+  color: var(--text-primary) !important;
+}
+
+.dark .text-brand-stone {
+  color: var(--text-secondary) !important;
+}
+
+.dark .border-brand-mist,
+.dark .border-brand-mist\/50,
+.dark .border-brand-mist\/40,
+.dark .border-\[\#E3E7E3\] {
+  border-color: var(--border-default) !important;
+}
+
+.dark input,
+.dark select,
+.dark textarea {
+  background-color: var(--surface-secondary) !important;
+  color: var(--text-primary) !important;
+  border-color: var(--border-default) !important;
+}
+
+h1, h2, h3 {
+  letter-spacing: -0.015em;
+}
+
+/* Multilingual Typography System — Devanagari Script Tokens (Marathi & Hindi) */
+:root[lang="mr"],
+:root[lang="hi"] {
+  --font-primary: "Noto Sans Devanagari", "Manrope", system-ui, sans-serif;
+}
+
+:root[lang="mr"] body,
+:root[lang="hi"] body {
+  line-height: 1.62;
+  letter-spacing: 0;
+}
+
+:root[lang="mr"] h1,
+:root[lang="mr"] h2,
+:root[lang="mr"] h3,
+:root[lang="hi"] h1,
+:root[lang="hi"] h2,
+:root[lang="hi"] h3 {
+  line-height: 1.38;
+  letter-spacing: 0;
+}
+
+:root[lang="mr"] button,
+:root[lang="mr"] select,
+:root[lang="mr"] input,
+:root[lang="hi"] button,
+:root[lang="hi"] select,
+:root[lang="hi"] input {
+  line-height: 1.45;
+  letter-spacing: 0;
+}
+
+:root[lang="mr"] th,
+:root[lang="mr"] td,
+:root[lang="hi"] th,
+:root[lang="hi"] td {
+  line-height: 1.55;
+}
+
+.tabular-nums,
+table td,
+table th {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Global Motion Design System */
+@keyframes turfosPageEnter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.turfos-page-enter {
+  animation: turfosPageEnter var(--motion-normal) var(--ease-out-expo) backwards;
+}
+
+input,
+select,
+textarea {
+  transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+
+table tbody tr {
+  transition: background-color var(--motion-fast) ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

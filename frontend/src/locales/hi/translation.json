@@ -1,0 +1,26 @@
+{
+  "app": {
+    "name": "TurfOS",
+    "tagline": "टर्फ व्यवसाय संचालन प्रणाली",
+    "offlineBanner": "आप ऑफ़लाइन हैं। कनेक्शन बहाल होने तक बदलाव सहेजे नहीं जा सकते।"
+  },
+  "nav": {
+    "overview": "अवलोकन",
+    "calendar": "कैलेंडर",
+    "bookings": "बुकिंग",
+    "customers": "ग्राहक",
+    "venues": "स्थान और मैदान",
+    "payments": "भुगतान",
+    "reports": "रिपोर्ट",
+    "staff": "स्टाफ",
+    "settings": "सेटिंग्स"
+  },
+  "common": {
+    "language": "भाषा",
+    "status": "स्थिति",
+    "online": "ऑनलाइन",
+    "offline": "ऑफ़लाइन",
+    "apiConnected": "API जुड़ा हुआ है",
+    "loading": "लोड हो रहा है..."
+  }
+}
