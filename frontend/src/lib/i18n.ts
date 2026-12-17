@@ -17,6 +17,7 @@ import hiOperations from '@/locales/hi/operations.json'
 import hiCommercial from '@/locales/hi/commercial.json'
 import hiPlatform from '@/locales/hi/platform.json'
 import { normalizeLanguage } from './formatters'
+import { apiFetch } from './api'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1'
 
@@ -74,7 +75,7 @@ export async function changeAndPersistLanguage(lang: string) {
   localStorage.setItem('turfos_lang', normalized)
   const token = localStorage.getItem('turfos_token')
   if (token) {
-    fetch(`${API_BASE}/auth/language`, {
+    apiFetch(`${API_BASE}/auth/language`, {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',

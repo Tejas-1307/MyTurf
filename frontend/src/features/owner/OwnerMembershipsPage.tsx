@@ -6,6 +6,7 @@ import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { FormField } from '@/components/ui/FormField'
 import { formatCurrency } from '@/lib/formatters'
+import { apiFetch } from '@/lib/api'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1'
 
@@ -43,13 +44,13 @@ export const OwnerMembershipsPage = () => {
 
   const { data: grounds = [] } = useQuery({
     queryKey: ['owner-grounds'],
-    queryFn: async () => (await fetch(`${API_BASE}/owner/grounds`, { headers })).json(),
+    queryFn: async () => (await apiFetch(`${API_BASE}/owner/grounds`, { headers })).json(),
   })
 
   const { data: overview, isLoading } = useQuery({
     queryKey: ['memberships-overview'],
     queryFn: async () => {
-      const res = await fetch(`${API_BASE}/owner/memberships/overview`, { headers })
+      const res = await apiFetch(`${API_BASE}/owner/memberships/overview`, { headers })
       if (!res.ok) throw new Error('Failed to load memberships')
       return res.json()
     },
@@ -61,7 +62,7 @@ export const OwnerMembershipsPage = () => {
       setError('')
       const gId = groundId || grounds[0]?.id
       if (!gId) throw new Error(t('validation.selectGroundFirst'))
-      const res = await fetch(`${API_BASE}/owner/memberships/plans`, {
+      const res = await apiFetch(`${API_BASE}/owner/memberships/plans`, {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -91,7 +92,7 @@ export const OwnerMembershipsPage = () => {
       setError('')
       const pId = assignPlanId || overview?.plans?.[0]?.id
       if (!pId) throw new Error(t('validation.planRequired'))
-      const res = await fetch(`${API_BASE}/owner/memberships/assign`, {
+      const res = await apiFetch(`${API_BASE}/owner/memberships/assign`, {
         method: 'POST',
         headers,
         body: JSON.stringify({

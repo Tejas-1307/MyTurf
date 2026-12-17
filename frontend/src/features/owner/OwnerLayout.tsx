@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { BarChart3, Calendar, CreditCard, LayoutDashboard, LogOut, MapPin, Menu, Repeat, Settings, SlidersHorizontal, Trophy, Users, ClipboardList, X } from 'lucide-react'
-import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { LanguageSwitcher } from '@/components/layout/LanguageSwitcher'
 import { OfflineBanner } from '@/components/layout/OfflineBanner'
 import { ThemeToggle } from '@/components/layout/ThemeToggle'
+import { apiFetch } from '@/lib/api'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1'
 
@@ -20,23 +21,32 @@ export const OwnerLayout = () => {
   const { data: branding } = useQuery({
     queryKey: ['owner-branding'],
     queryFn: async () => {
-      const res = await fetch(`${API_BASE}/owner/branding`, {
+      const res = await apiFetch(`${API_BASE}/owner/branding`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       })
       if (!res.ok) return null
       return res.json()
     },
+    enabled: Boolean(token),
     retry: false,
   })
 
   const brandName = branding?.display_name || t('app.name')
   const brandLogo = branding?.logo_url || '/icons/icon.svg'
 
-  const handleLogout = () => {
-    localStorage.removeItem('turfos_token')
-    localStorage.removeItem('turfos_lang')
-    navigate('/owner/login')
+  const handleLogout = async () => {
+    try {
+      await apiFetch(`${API_BASE}/auth/logout`, { method: 'POST' })
+    } catch (error) {
+      console.error('Unable to revoke the current session', error)
+    } finally {
+      localStorage.removeItem('turfos_token')
+      localStorage.removeItem('turfos_lang')
+      navigate('/owner/login')
+    }
   }
+
+  if (!token) return <Navigate to="/owner/login" replace />
 
   const navItems = [
     { to: '/owner/dashboard', label: t('nav.overview'), icon: LayoutDashboard },

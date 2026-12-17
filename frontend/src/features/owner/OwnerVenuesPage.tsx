@@ -7,10 +7,30 @@ import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { FormField } from '@/components/ui/FormField'
 import { formatCurrency } from '@/lib/formatters'
+import { apiFetch } from '@/lib/api'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1'
 
 type VenueTab = 'facilities' | 'grounds' | 'pricing' | 'performance' | 'maintenance'
+type PriceMode = 'HOURLY' | 'DAILY'
+
+interface GroundOverview {
+  id: string
+  name: string
+  surface_type: string
+  parts_count: number
+  price_mode: PriceMode
+  hourly_rate: number
+  daily_rate: number | null
+  total_bookings: number
+  completed_games: number
+  total_revenue: number
+}
+
+const hasConfiguredRate = (ground: Pick<GroundOverview, 'price_mode' | 'hourly_rate' | 'daily_rate'>) =>
+  ground.price_mode === 'DAILY'
+    ? (ground.daily_rate ?? 0) > 0
+    : ground.hourly_rate > 0
 
 export const OwnerVenuesPage = () => {
   const { t, i18n } = useTranslation()
@@ -30,7 +50,9 @@ export const OwnerVenuesPage = () => {
     name: string
     surface_type: string
     parts_count: number
+    price_mode: PriceMode
     hourly_rate: number
+    daily_rate: number
   } | null>(null)
 
   const [venueName, setVenueName] = useState('')
@@ -41,12 +63,14 @@ export const OwnerVenuesPage = () => {
   const [venueId, setVenueId] = useState('')
   const [surfaceType, setSurfaceType] = useState('FIFA Pro Turf')
   const [partsCount, setPartsCount] = useState(2)
-  const [hourlyRate, setHourlyRate] = useState(1000)
+  const [priceMode, setPriceMode] = useState<PriceMode>('HOURLY')
+  const [hourlyRate, setHourlyRate] = useState('')
+  const [dailyRate, setDailyRate] = useState('')
 
-  const { data: overview, isLoading } = useQuery({
+  const { data: overview, isLoading, isError } = useQuery({
     queryKey: ['venues-overview'],
     queryFn: async () => {
-      const res = await fetch(`${API_BASE}/owner/venues/overview`, { headers })
+      const res = await apiFetch(`${API_BASE}/owner/venues/overview`, { headers })
       if (!res.ok) throw new Error('Failed to load venues overview')
       return res.json()
     },
@@ -55,7 +79,7 @@ export const OwnerVenuesPage = () => {
   const addVenue = useMutation({
     mutationFn: async (e: React.FormEvent) => {
       e.preventDefault()
-      await fetch(`${API_BASE}/venues`, {
+      await apiFetch(`${API_BASE}/venues`, {
         method: 'POST',
         headers,
         body: JSON.stringify({ name: venueName, city: venueCity, address: venueAddress }),
@@ -74,7 +98,7 @@ export const OwnerVenuesPage = () => {
       e.preventDefault()
       const targetVenue = venueId || overview?.venues?.[0]?.id
       if (!targetVenue) return
-      const gRes = await fetch(`${API_BASE}/owner/grounds`, {
+      const gRes = await apiFetch(`${API_BASE}/owner/grounds`, {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -84,20 +108,28 @@ export const OwnerVenuesPage = () => {
           parts_count: Number(partsCount),
         }),
       })
-      if (gRes.ok) {
-        const g = await gRes.json()
-        await fetch(`${API_BASE}/owner/pricing`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ ground_id: g.id, hourly_rate: Number(hourlyRate) }),
-        })
-      }
+      if (!gRes.ok) throw new Error(t('validation.saveFailed'))
+      const g = await gRes.json()
+      const pricingRes = await apiFetch(`${API_BASE}/owner/pricing`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          ground_id: g.id,
+          price_mode: priceMode,
+          hourly_rate: priceMode === 'HOURLY' ? Number(hourlyRate) : undefined,
+          daily_rate: priceMode === 'DAILY' ? Number(dailyRate) : undefined,
+        }),
+      })
+      if (!pricingRes.ok) throw new Error(t('validation.saveFailed'))
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['venues-overview'] })
       qc.invalidateQueries({ queryKey: ['owner-grounds'] })
       setShowGroundDrawer(false)
       setGroundName('')
+      setPriceMode('HOURLY')
+      setHourlyRate('')
+      setDailyRate('')
     },
   })
 
@@ -105,17 +137,22 @@ export const OwnerVenuesPage = () => {
     mutationFn: async (e: React.FormEvent) => {
       e.preventDefault()
       if (!editingGround) return
-      const res = await fetch(`${API_BASE}/owner/grounds/${editingGround.id}`, {
+      const res = await apiFetch(`${API_BASE}/owner/grounds/${editingGround.id}`, {
         method: 'PATCH',
         headers,
         body: JSON.stringify({
           name: editingGround.name,
           surface_type: editingGround.surface_type,
           parts_count: Number(editingGround.parts_count),
+          price_mode: editingGround.price_mode,
           hourly_rate: Number(editingGround.hourly_rate),
+          daily_rate: Number(editingGround.daily_rate),
         }),
       })
-      if (!res.ok) throw new Error(t('validation.saveFailed'))
+      if (!res.ok) {
+        const errorBody = await res.json().catch(() => ({}))
+        throw new Error(errorBody?.detail?.message || t('validation.saveFailed'))
+      }
       return res.json()
     },
     onSuccess: () => {
@@ -127,7 +164,9 @@ export const OwnerVenuesPage = () => {
 
   const s = overview?.summary ?? { total_venues: 0, total_grounds: 0, active_sports: 0, available_slots_today: 0 }
   const venues = overview?.venues ?? []
-  const grounds = overview?.grounds ?? []
+  const grounds: GroundOverview[] = overview?.grounds ?? []
+  const configuredRateCount = grounds.filter(hasConfiguredRate).length
+  const missingRateCount = grounds.length - configuredRateCount
 
   return (
     <div className="space-y-6">
@@ -147,8 +186,8 @@ export const OwnerVenuesPage = () => {
         </div>
       </div>
 
-      {/* 4 Summary Cards */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {/* Summary Cards */}
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-5">
         <Card className="cursor-pointer p-4" onClick={() => setTab('facilities')}>
           <p className="text-xs text-brand-stone">{t('venues.totalVenues')}</p>
           <p className="mt-1 text-2xl font-semibold">{s.total_venues}</p>
@@ -164,6 +203,17 @@ export const OwnerVenuesPage = () => {
         <Card className="p-4">
           <p className="text-xs text-brand-stone">{t('venues.todaysAvailableSlots')}</p>
           <p className="mt-1 text-2xl font-semibold">{s.available_slots_today}</p>
+        </Card>
+        <Card className="cursor-pointer p-4" onClick={() => setTab('pricing')}>
+          <p className="text-xs text-brand-stone">{t('venues.pricedGrounds')}</p>
+          <p className={`mt-1 text-2xl font-semibold ${missingRateCount ? 'text-amber-700' : 'text-emerald-700'}`}>
+            {configuredRateCount}/{grounds.length}
+          </p>
+          <p className="mt-1 text-xs text-brand-stone">
+            {missingRateCount
+              ? t('venues.missingRates', { count: missingRateCount })
+              : t('venues.allRatesConfigured')}
+          </p>
         </Card>
       </div>
 
@@ -184,6 +234,10 @@ export const OwnerVenuesPage = () => {
 
       {isLoading ? (
         <Card><p className="text-sm text-brand-stone">{t('venues.loadingFacilities')}</p></Card>
+      ) : isError ? (
+        <Card>
+          <p role="alert" className="text-sm text-red-700">{t('venues.loadError')}</p>
+        </Card>
       ) : tab === 'facilities' ? (
         <div className="grid gap-4 md:grid-cols-2">
           {venues.map((v: { id: string; name: string; city: string; grounds_count: number; today_bookings: number; today_revenue: number }) => (
@@ -202,7 +256,7 @@ export const OwnerVenuesPage = () => {
             </Card>
           ))}
         </div>
-      ) : tab === 'grounds' || tab === 'pricing' ? (
+      ) : tab === 'grounds' ? (
         <Card>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -211,32 +265,47 @@ export const OwnerVenuesPage = () => {
                   <th className="pb-2">{t('venues.colGround')}</th>
                   <th className="pb-2">{t('venues.colSurfaceSport')}</th>
                   <th className="pb-2">{t('venues.colParts')}</th>
-                  <th className="pb-2 text-right">{t('venues.colHourlyRate')}</th>
+                  <th className="pb-2 text-right">{t('venues.colPriceRate')}</th>
                   <th className="pb-2 text-right">{t('common.action')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-brand-mist/30">
-                {grounds.map((g: { id: string; name: string; surface_type: string; parts_count: number; hourly_rate: number }) => (
+                {grounds.map((g) => (
                   <tr key={g.id} className="hover:bg-brand-mist/10">
                     <td className="py-2.5 font-medium">{g.name}</td>
                     <td className="py-2.5 text-xs text-brand-stone">{g.surface_type}</td>
                     <td className="py-2.5">{g.parts_count}</td>
-                    <td className="py-2.5 text-right font-medium">{formatCurrency(g.hourly_rate, lang)}</td>
+                    <td className="py-2.5 text-right font-medium">
+                      {hasConfiguredRate(g) ? (
+                        <>
+                          {formatCurrency(g.price_mode === 'DAILY' ? g.daily_rate ?? 0 : g.hourly_rate, lang)}
+                          <span className="ml-1 text-xs text-brand-stone">
+                            {g.price_mode === 'DAILY' ? t('venues.dailyUnit') : t('venues.hourlyUnit')}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-xs font-medium text-amber-700">{t('venues.rateNotSet')}</span>
+                      )}
+                    </td>
                     <td className="py-2.5 text-right">
                       <Button
                         size="sm"
-                        variant="outline"
+                        variant={hasConfiguredRate(g) ? 'outline' : 'primary'}
                         onClick={() =>
                           setEditingGround({
                             id: g.id,
                             name: g.name,
                             surface_type: g.surface_type,
                             parts_count: g.parts_count,
+                            price_mode: g.price_mode,
                             hourly_rate: g.hourly_rate,
+                            daily_rate: g.daily_rate ?? 0,
                           })
                         }
                       >
-                        <Pencil className="mr-1 h-3.5 w-3.5" /> {t('common.edit')}
+                        {hasConfiguredRate(g)
+                          ? <><Pencil className="mr-1 h-3.5 w-3.5" /> {t('common.edit')}</>
+                          : <><Plus className="mr-1 h-3.5 w-3.5" /> {t('venues.setPrice')}</>}
                       </Button>
                     </td>
                   </tr>
@@ -245,6 +314,72 @@ export const OwnerVenuesPage = () => {
             </table>
           </div>
         </Card>
+      ) : tab === 'pricing' ? (
+        <div className="space-y-4">
+          <Card className="border-brand-olive/20 bg-brand-sage/10">
+            <h2 className="text-base font-semibold">{t('venues.pricingSetupTitle')}</h2>
+            <p className="mt-1 max-w-3xl text-sm text-brand-stone">{t('venues.pricingSetupDescription')}</p>
+            {missingRateCount > 0 && (
+              <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                {t('venues.pricingSetupWarning', { count: missingRateCount })}
+              </p>
+            )}
+          </Card>
+          {grounds.length === 0 ? (
+            <Card className="py-8 text-center">
+              <p className="font-medium">{t('venues.noGroundsForPricing')}</p>
+              <p className="mt-1 text-sm text-brand-stone">{t('venues.addGroundForPricing')}</p>
+            </Card>
+          ) : (
+            <div className="grid gap-3 md:grid-cols-2">
+              {grounds.map((ground) => {
+                const configured = hasConfiguredRate(ground)
+                return (
+                  <Card key={ground.id} className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <h3 className="font-semibold">{ground.name}</h3>
+                      <p className="mt-1 text-xs text-brand-stone">
+                        {configured
+                          ? `${formatCurrency(
+                              ground.price_mode === 'DAILY'
+                                ? ground.daily_rate ?? 0
+                                : ground.hourly_rate,
+                              lang,
+                            )} ${ground.price_mode === 'DAILY' ? t('venues.dailyUnit') : t('venues.hourlyUnit')}`
+                          : t('venues.rateNotSet')}
+                      </p>
+                      <span className={`mt-2 inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${
+                        configured ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'
+                      }`}>
+                        {configured
+                          ? ground.price_mode === 'DAILY' ? t('venues.dailyMode') : t('venues.hourlyMode')
+                          : t('venues.needsPricing')}
+                      </span>
+                    </div>
+                    <Button
+                      variant={configured ? 'outline' : 'primary'}
+                      onClick={() =>
+                        setEditingGround({
+                          id: ground.id,
+                          name: ground.name,
+                          surface_type: ground.surface_type,
+                          parts_count: ground.parts_count,
+                          price_mode: ground.price_mode,
+                          hourly_rate: ground.hourly_rate,
+                          daily_rate: ground.daily_rate ?? 0,
+                        })
+                      }
+                    >
+                      {configured
+                        ? <><Pencil className="mr-1.5 h-4 w-4" /> {t('venues.editPrice')}</>
+                        : <><Plus className="mr-1.5 h-4 w-4" /> {t('venues.setPrice')}</>}
+                    </Button>
+                  </Card>
+                )
+              })}
+            </div>
+          )}
+        </div>
       ) : tab === 'performance' ? (
         <div className="space-y-4">
           {grounds.length > 0 && (
@@ -360,16 +495,37 @@ export const OwnerVenuesPage = () => {
                 <FormField label={t('venues.surfaceSportLabel')} optional>
                   <input placeholder={t('venues.surfaceSportPlaceholder')} value={surfaceType} onChange={(e) => setSurfaceType(e.target.value)} className="h-9 w-full rounded-md border border-brand-mist px-3 text-sm" />
                 </FormField>
+                <FormField label={t('venues.priceModeLabel')} required>
+                  <select
+                    value={priceMode}
+                    onChange={(e) => setPriceMode(e.target.value as PriceMode)}
+                    className="h-9 w-full rounded-md border border-brand-mist px-3 text-sm"
+                  >
+                    <option value="HOURLY">{t('venues.hourlyMode')}</option>
+                    <option value="DAILY">{t('venues.dailyMode')}</option>
+                  </select>
+                </FormField>
                 <div className="grid grid-cols-2 gap-3">
                   <FormField label={t('venues.bookableSections')} helperText={t('venues.bookableSectionsHelp')}>
                     <input type="number" min={1} max={6} value={partsCount} onChange={(e) => setPartsCount(Number(e.target.value))} className="h-9 w-full rounded-md border border-brand-mist px-3 text-sm" />
                   </FormField>
-                  <FormField label={t('venues.hourlyRateLabel')} helperText={t('venues.hourlyRateHelp')}>
-                    <input type="number" min={100} value={hourlyRate} onChange={(e) => setHourlyRate(Number(e.target.value))} placeholder="1000" className="h-9 w-full rounded-md border border-brand-mist px-3 text-sm" />
-                  </FormField>
+                  {priceMode === 'HOURLY' ? (
+                    <FormField label={t('venues.hourlyRateLabel')} helperText={t('venues.hourlyRateHelp')}>
+                      <input required type="number" min={1} step={50} value={hourlyRate} onChange={(e) => setHourlyRate(e.target.value)} placeholder={t('venues.enterHourlyRate')} className="h-9 w-full rounded-md border border-brand-mist px-3 text-sm" />
+                    </FormField>
+                  ) : (
+                    <FormField label={t('venues.dailyRateLabel')} helperText={t('venues.dailyRateHelp')}>
+                      <input required type="number" min={1} step={100} value={dailyRate} onChange={(e) => setDailyRate(e.target.value)} placeholder={t('venues.enterDailyRate')} className="h-9 w-full rounded-md border border-brand-mist px-3 text-sm" />
+                    </FormField>
+                  )}
                 </div>
               </div>
               <div className="shrink-0 border-t border-brand-mist/40 px-6 py-4">
+                {addGround.isError && (
+                  <p role="alert" className="mb-3 text-xs text-red-700">
+                    {addGround.error instanceof Error ? addGround.error.message : t('validation.saveFailed')}
+                  </p>
+                )}
                 <Button type="submit" className="w-full" disabled={addGround.isPending}>{t('venues.saveGround')}</Button>
               </div>
             </form>
@@ -413,6 +569,7 @@ export const OwnerVenuesPage = () => {
                 <div className="grid grid-cols-2 gap-3">
                   <FormField label={t('venues.bookableSections')} helperText={t('venues.bookableSectionsHelp')}>
                     <input
+                      required
                       type="number"
                       min={1}
                       max={6}
@@ -421,19 +578,49 @@ export const OwnerVenuesPage = () => {
                       className="h-9 w-full rounded-md border border-brand-mist px-3 text-sm"
                     />
                   </FormField>
-                  <FormField label={t('venues.hourlyRateLabel')} helperText={t('venues.hourlyRateHelp')}>
+                  <FormField label={t('venues.priceModeLabel')} required>
+                    <select
+                      value={editingGround.price_mode}
+                      onChange={(e) => setEditingGround({ ...editingGround, price_mode: e.target.value as PriceMode })}
+                      className="h-9 w-full rounded-md border border-brand-mist px-3 text-sm"
+                    >
+                      <option value="HOURLY">{t('venues.hourlyMode')}</option>
+                      <option value="DAILY">{t('venues.dailyMode')}</option>
+                    </select>
+                  </FormField>
+                  {editingGround.price_mode === 'HOURLY' ? (
+                    <FormField label={t('venues.hourlyRateLabel')} helperText={t('venues.hourlyRateHelp')} required>
                     <input
+                      required
                       type="number"
-                      min={0}
+                      min={1}
                       step={50}
                       value={editingGround.hourly_rate}
                       onChange={(e) => setEditingGround({ ...editingGround, hourly_rate: Number(e.target.value) })}
                       className="h-9 w-full rounded-md border border-brand-mist px-3 text-sm"
                     />
-                  </FormField>
+                    </FormField>
+                  ) : (
+                    <FormField label={t('venues.dailyRateLabel')} helperText={t('venues.dailyRateHelp')} required>
+                      <input
+                        required
+                        type="number"
+                        min={1}
+                        step={100}
+                        value={editingGround.daily_rate}
+                        onChange={(e) => setEditingGround({ ...editingGround, daily_rate: Number(e.target.value) })}
+                        className="h-9 w-full rounded-md border border-brand-mist px-3 text-sm"
+                      />
+                    </FormField>
+                  )}
                 </div>
               </div>
               <div className="shrink-0 border-t border-brand-mist/40 px-6 py-4">
+                {updateGround.isError && (
+                  <p role="alert" className="mb-3 text-xs text-red-700">
+                    {updateGround.error instanceof Error ? updateGround.error.message : t('validation.saveFailed')}
+                  </p>
+                )}
                 <Button type="submit" className="w-full" disabled={updateGround.isPending}>{t('common.saveChanges')}</Button>
               </div>
             </form>

@@ -6,6 +6,7 @@ import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { FormField } from '@/components/ui/FormField'
 import { LanguageSwitcher } from '@/components/layout/LanguageSwitcher'
+import { apiFetch } from '@/lib/api'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1'
 
@@ -25,7 +26,16 @@ export const OwnerSettingsPage = () => {
 
   const { data: settings } = useQuery({
     queryKey: ['owner-settings'],
-    queryFn: async () => (await fetch(`${API_BASE}/owner/settings`, { headers })).json(),
+    queryFn: async () => (await apiFetch(`${API_BASE}/owner/settings`, { headers })).json(),
+  })
+  const payoutStatus = useQuery({
+    queryKey: ['owner-route-payout-status'],
+    enabled: section === 'payments',
+    queryFn: async () => {
+      const res = await apiFetch(`${API_BASE}/owner/payments/route/status`, { headers })
+      if (!res.ok) throw new Error(t('settings.payoutStatusError'))
+      return res.json()
+    },
   })
 
   // Profile
@@ -48,6 +58,15 @@ export const OwnerSettingsPage = () => {
   const [upiId, setUpiId] = useState('')
   const [allowPayAtVenue, setAllowPayAtVenue] = useState(true)
   const [advancePct, setAdvancePct] = useState(0)
+  const [legalBusinessName, setLegalBusinessName] = useState('')
+  const [businessType, setBusinessType] = useState('individual')
+  const [payoutEmail, setPayoutEmail] = useState('')
+  const [payoutPhone, setPayoutPhone] = useState('')
+  const [accountHolderName, setAccountHolderName] = useState('')
+  const [accountNumber, setAccountNumber] = useState('')
+  const [ifsc, setIfsc] = useState('')
+  const [pan, setPan] = useState('')
+  const [termsAccepted, setTermsAccepted] = useState(false)
 
   useEffect(() => {
     if (!settings) return
@@ -68,7 +87,7 @@ export const OwnerSettingsPage = () => {
 
   const saveSection = useMutation({
     mutationFn: async ({ sec, data }: { sec: string; data: Record<string, unknown> }) => {
-      const res = await fetch(`${API_BASE}/owner/settings`, {
+      const res = await apiFetch(`${API_BASE}/owner/settings`, {
         method: 'PUT',
         headers,
         body: JSON.stringify({ section: sec, data }),
@@ -81,6 +100,39 @@ export const OwnerSettingsPage = () => {
       qc.invalidateQueries({ queryKey: ['owner-branding'] })
       setSaved(true)
       setTimeout(() => setSaved(false), 2500)
+    },
+  })
+
+  const onboardPayout = useMutation({
+    mutationFn: async () => {
+      const res = await apiFetch(`${API_BASE}/owner/payments/route/onboard`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          legal_business_name: legalBusinessName,
+          business_type: businessType,
+          email: payoutEmail,
+          phone: payoutPhone,
+          account_holder_name: accountHolderName,
+          account_number: accountNumber,
+          ifsc,
+          pan: pan || null,
+          terms_accepted: termsAccepted,
+        }),
+      })
+      if (!res.ok) {
+        const errorBody = await res.json().catch(() => ({}))
+        throw new Error(errorBody?.detail?.message || t('settings.payoutOnboardingError'))
+      }
+      return res.json()
+    },
+    onSuccess: () => {
+      setAccountNumber('')
+      setIfsc('')
+      setPan('')
+      setTermsAccepted(false)
+      qc.invalidateQueries({ queryKey: ['owner-route-payout-status'] })
+      qc.invalidateQueries({ queryKey: ['owner-settings'] })
     },
   })
 
@@ -227,29 +279,119 @@ export const OwnerSettingsPage = () => {
           )}
 
           {section === 'payments' && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                saveSection.mutate({
-                  sec: 'payments',
-                  data: { upi_id: upiId, allow_pay_at_venue: allowPayAtVenue, advance_percentage: Number(advancePct) },
-                })
-              }}
-              className="space-y-4"
-            >
-              <h2 className="text-sm font-semibold">{t('settings.paymentsTitle')}</h2>
-              <FormField label={t('settings.upiIdLabel')} optional>
-                <input placeholder={t('settings.upiIdPlaceholder')} value={upiId} onChange={(e) => setUpiId(e.target.value)} className="h-9 w-full rounded-md border border-brand-mist px-3 text-sm" />
-              </FormField>
-              <FormField label={t('settings.advancePctLabel')} helperText={t('settings.advancePctHelper')}>
-                <input type="number" min={0} max={100} value={advancePct} onChange={(e) => setAdvancePct(Number(e.target.value))} className="h-9 w-full rounded-md border border-brand-mist px-3 text-sm" />
-              </FormField>
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={allowPayAtVenue} onChange={(e) => setAllowPayAtVenue(e.target.checked)} />
-                <span>{t('settings.enablePayAtTurf')}</span>
-              </label>
-              <Button type="submit" disabled={saveSection.isPending}>{t('settings.savePaymentSettings')}</Button>
-            </form>
+            <div className="space-y-7">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  saveSection.mutate({
+                    sec: 'payments',
+                    data: { upi_id: upiId, allow_pay_at_venue: allowPayAtVenue, advance_percentage: Number(advancePct) },
+                  })
+                }}
+                className="space-y-4"
+              >
+                <h2 className="text-sm font-semibold">{t('settings.paymentsTitle')}</h2>
+                <FormField label={t('settings.upiIdLabel')} optional>
+                  <input placeholder={t('settings.upiIdPlaceholder')} value={upiId} onChange={(e) => setUpiId(e.target.value)} className="h-9 w-full rounded-md border border-brand-mist px-3 text-sm" />
+                </FormField>
+                <FormField label={t('settings.advancePctLabel')} helperText={t('settings.advancePctHelper')}>
+                  <input type="number" min={0} max={100} value={advancePct} onChange={(e) => setAdvancePct(Number(e.target.value))} className="h-9 w-full rounded-md border border-brand-mist px-3 text-sm" />
+                </FormField>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={allowPayAtVenue} onChange={(e) => setAllowPayAtVenue(e.target.checked)} />
+                  <span>{t('settings.enablePayAtTurf')}</span>
+                </label>
+                <Button type="submit" disabled={saveSection.isPending}>{t('settings.savePaymentSettings')}</Button>
+              </form>
+
+              <section className="space-y-4 border-t border-brand-mist/50 pt-6">
+                <div>
+                  <h3 className="text-sm font-semibold">{t('settings.payoutSetupTitle')}</h3>
+                  <p className="mt-1 text-xs leading-5 text-brand-stone">{t('settings.payoutSetupDescription')}</p>
+                </div>
+                {payoutStatus.isLoading ? (
+                  <p role="status" className="text-sm text-brand-stone">{t('settings.payoutStatusLoading')}</p>
+                ) : payoutStatus.isError ? (
+                  <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-xs text-red-800">
+                    {t('settings.payoutStatusError')}
+                  </p>
+                ) : (
+                  <div className="rounded-lg border border-brand-mist/50 bg-[#F8F9F7] p-3.5">
+                    <p className="text-xs text-brand-stone">{t('settings.payoutStatusLabel')}</p>
+                    <p className="mt-1 text-sm font-semibold">
+                      {t(`settings.payoutStatuses.${payoutStatus.data?.payout_status || 'NOT_CONFIGURED'}`)}
+                      {payoutStatus.data?.account_last4 ? ` ···· ${payoutStatus.data.account_last4}` : ''}
+                    </p>
+                    <p className={`mt-1 text-xs ${payoutStatus.data?.payments_available ? 'text-emerald-700' : 'text-amber-800'}`}>
+                      {t(payoutStatus.data?.payments_available ? 'settings.onlinePaymentsReady' : 'settings.onlinePaymentsNotReady')}
+                    </p>
+                  </div>
+                )}
+
+                {payoutStatus.data?.payout_status === 'NOT_CONFIGURED' && (
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      onboardPayout.mutate()
+                    }}
+                    className="space-y-4 rounded-lg border border-brand-mist/50 p-4"
+                  >
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <FormField label={t('settings.legalBusinessName')} required>
+                        <input required minLength={4} maxLength={200} value={legalBusinessName} onChange={(e) => setLegalBusinessName(e.target.value)} className="h-9 w-full rounded-md border border-brand-mist px-3 text-sm" />
+                      </FormField>
+                      <FormField label={t('settings.businessType')} required>
+                        <select required value={businessType} onChange={(e) => setBusinessType(e.target.value)} className="h-9 w-full rounded-md border border-brand-mist bg-white px-3 text-sm">
+                          <option value="individual">{t('settings.businessTypes.individual')}</option>
+                          <option value="proprietorship">{t('settings.businessTypes.proprietorship')}</option>
+                          <option value="partnership">{t('settings.businessTypes.partnership')}</option>
+                          <option value="llp">{t('settings.businessTypes.llp')}</option>
+                          <option value="private_limited">{t('settings.businessTypes.private_limited')}</option>
+                          <option value="public_limited">{t('settings.businessTypes.public_limited')}</option>
+                          <option value="trust">{t('settings.businessTypes.trust')}</option>
+                          <option value="society">{t('settings.businessTypes.society')}</option>
+                        </select>
+                      </FormField>
+                      <FormField label={t('settings.payoutEmail')} required>
+                        <input required type="email" autoComplete="email" value={payoutEmail} onChange={(e) => setPayoutEmail(e.target.value)} className="h-9 w-full rounded-md border border-brand-mist px-3 text-sm" />
+                      </FormField>
+                      <FormField label={t('settings.payoutPhone')} required>
+                        <input required type="tel" autoComplete="tel" value={payoutPhone} onChange={(e) => setPayoutPhone(e.target.value)} className="h-9 w-full rounded-md border border-brand-mist px-3 text-sm" />
+                      </FormField>
+                      <FormField label={t('settings.accountHolderName')} required>
+                        <input required minLength={4} maxLength={120} autoComplete="name" value={accountHolderName} onChange={(e) => setAccountHolderName(e.target.value)} className="h-9 w-full rounded-md border border-brand-mist px-3 text-sm" />
+                      </FormField>
+                      <FormField label={t('settings.bankAccountNumber')} required>
+                        <input required minLength={5} maxLength={20} autoComplete="off" inputMode="numeric" value={accountNumber} onChange={(e) => setAccountNumber(e.target.value)} className="h-9 w-full rounded-md border border-brand-mist px-3 text-sm" />
+                      </FormField>
+                      <FormField label={t('settings.ifscCode')} required>
+                        <input required maxLength={11} autoCapitalize="characters" autoComplete="off" value={ifsc} onChange={(e) => setIfsc(e.target.value.toUpperCase())} className="h-9 w-full rounded-md border border-brand-mist px-3 text-sm" />
+                      </FormField>
+                      <FormField label={t('settings.panNumber')} optional helperText={t('settings.panHelper')}>
+                        <input maxLength={10} autoCapitalize="characters" autoComplete="off" value={pan} onChange={(e) => setPan(e.target.value.toUpperCase())} className="h-9 w-full rounded-md border border-brand-mist px-3 text-sm" />
+                      </FormField>
+                    </div>
+                    <label className="flex items-start gap-2 text-xs leading-5">
+                      <input required type="checkbox" checked={termsAccepted} onChange={(e) => setTermsAccepted(e.target.checked)} className="mt-1" />
+                      <span>{t('settings.acceptRouteTerms')}</span>
+                    </label>
+                    {onboardPayout.isError && (
+                      <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-xs text-red-800">
+                        {onboardPayout.error.message}
+                      </p>
+                    )}
+                    {onboardPayout.isSuccess && (
+                      <p role="status" className="rounded-md bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                        {t('settings.payoutSubmitted')}
+                      </p>
+                    )}
+                    <Button type="submit" disabled={onboardPayout.isPending}>
+                      {onboardPayout.isPending ? t('settings.payoutSubmitting') : t('settings.submitPayoutDetails')}
+                    </Button>
+                  </form>
+                )}
+              </section>
+            </div>
           )}
 
           {section === 'localization' && (

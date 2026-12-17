@@ -6,6 +6,7 @@ import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { ActiveFilterChips, FilterSelect, QuickDateFilter } from '@/components/filters/GlobalFilters'
 import { formatCurrency, normalizeLanguage } from '@/lib/formatters'
+import { apiFetch } from '@/lib/api'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1'
 
@@ -46,12 +47,12 @@ export const OwnerReportsPage = () => {
 
   const { data: venues = [] } = useQuery({
     queryKey: ['owner-venues'],
-    queryFn: async () => (await fetch(`${API_BASE}/venues`, { headers })).json(),
+    queryFn: async () => (await apiFetch(`${API_BASE}/venues`, { headers })).json(),
   })
 
   const { data: grounds = [] } = useQuery({
     queryKey: ['owner-grounds'],
-    queryFn: async () => (await fetch(`${API_BASE}/owner/grounds`, { headers })).json(),
+    queryFn: async () => (await apiFetch(`${API_BASE}/owner/grounds`, { headers })).json(),
   })
 
   const { data: report, isLoading } = useQuery({
@@ -60,7 +61,7 @@ export const OwnerReportsPage = () => {
       const params = new URLSearchParams({ start_date: range.start, end_date: range.end })
       if (venueId) params.set('venue_id', venueId)
       if (groundId) params.set('ground_id', groundId)
-      const res = await fetch(`${API_BASE}/owner/reports/overview?${params}`, { headers })
+      const res = await apiFetch(`${API_BASE}/owner/reports/overview?${params}`, { headers })
       if (!res.ok) throw new Error('Failed to load report')
       return res.json()
     },

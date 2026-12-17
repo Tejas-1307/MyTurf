@@ -5,6 +5,7 @@ import { Ban, Calendar as CalendarIcon, ChevronLeft, ChevronRight, Plus, X } fro
 import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { formatCurrency, formatDateTime } from '@/lib/formatters'
+import { apiFetch } from '@/lib/api'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1'
 
@@ -86,12 +87,12 @@ export const OwnerCalendarPage = () => {
 
   const { data: venues = [] } = useQuery({
     queryKey: ['owner-venues'],
-    queryFn: async () => (await fetch(`${API_BASE}/venues`, { headers })).json(),
+    queryFn: async () => (await apiFetch(`${API_BASE}/venues`, { headers })).json(),
   })
 
   const { data: grounds = [] } = useQuery({
     queryKey: ['owner-grounds'],
-    queryFn: async () => (await fetch(`${API_BASE}/owner/grounds`, { headers })).json(),
+    queryFn: async () => (await apiFetch(`${API_BASE}/owner/grounds`, { headers })).json(),
   })
 
   const { data: events = [], isLoading, isError, refetch } = useQuery<CalendarEvent[]>({
@@ -101,7 +102,7 @@ export const OwnerCalendarPage = () => {
       if (venueFilter) params.set('venue_id', venueFilter)
       if (groundFilter) params.set('ground_id', groundFilter)
       if (statusFilter) params.set('status', statusFilter)
-      const res = await fetch(`${API_BASE}/owner/calendar/events?${params}`, { headers })
+      const res = await apiFetch(`${API_BASE}/owner/calendar/events?${params}`, { headers })
       if (!res.ok) throw new Error('Failed to load calendar events')
       return res.json()
     },
@@ -112,7 +113,7 @@ export const OwnerCalendarPage = () => {
     queryFn: async () => {
       const params = new URLSearchParams({ target_date: selectedDate })
       if (venueFilter) params.set('venue_id', venueFilter)
-      const res = await fetch(`${API_BASE}/owner/calendar/intelligence?${params}`, { headers })
+      const res = await apiFetch(`${API_BASE}/owner/calendar/intelligence?${params}`, { headers })
       if (!res.ok) return null
       return res.json()
     },
@@ -120,7 +121,7 @@ export const OwnerCalendarPage = () => {
 
   const checkIn = useMutation({
     mutationFn: async (id: string) => {
-      await fetch(`${API_BASE}/owner/bookings/${id}/check-in`, { method: 'POST', headers })
+      await apiFetch(`${API_BASE}/owner/bookings/${id}/check-in`, { method: 'POST', headers })
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['calendar-events'] })
@@ -131,7 +132,7 @@ export const OwnerCalendarPage = () => {
 
   const completeSession = useMutation({
     mutationFn: async (id: string) => {
-      await fetch(`${API_BASE}/owner/bookings/${id}/complete`, { method: 'POST', headers })
+      await apiFetch(`${API_BASE}/owner/bookings/${id}/complete`, { method: 'POST', headers })
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['calendar-events'] })
@@ -153,7 +154,7 @@ export const OwnerCalendarPage = () => {
       if (!g) throw new Error(t('validation.selectGroundFirst'))
       const start = new Date(`${selectedDate}T${formStartHour}:00`)
       const end = new Date(start.getTime() + formHours * 3600 * 1000)
-      const res = await fetch(`${API_BASE}/owner/bookings`, {
+      const res = await apiFetch(`${API_BASE}/owner/bookings`, {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -188,7 +189,7 @@ export const OwnerCalendarPage = () => {
       if (!g) throw new Error(t('validation.selectGroundFirst'))
       const start = new Date(`${selectedDate}T${formStartHour}:00`)
       const end = new Date(start.getTime() + formHours * 3600 * 1000)
-      const res = await fetch(`${API_BASE}/owner/calendar/blocks`, {
+      const res = await apiFetch(`${API_BASE}/owner/calendar/blocks`, {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -215,7 +216,7 @@ export const OwnerCalendarPage = () => {
 
   const cancelBooking = useMutation({
     mutationFn: async (id: string) => {
-      await fetch(`${API_BASE}/owner/bookings/${id}/cancel`, { method: 'POST', headers })
+      await apiFetch(`${API_BASE}/owner/bookings/${id}/cancel`, { method: 'POST', headers })
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['calendar-events'] })
@@ -225,7 +226,7 @@ export const OwnerCalendarPage = () => {
 
   const markPaid = useMutation({
     mutationFn: async (ev: CalendarEvent) => {
-      await fetch(`${API_BASE}/owner/payments`, {
+      await apiFetch(`${API_BASE}/owner/payments`, {
         method: 'POST',
         headers,
         body: JSON.stringify({ booking_id: ev.id, amount: ev.final_amount, method: 'UPI' }),

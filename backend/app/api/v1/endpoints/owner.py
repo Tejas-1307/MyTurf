@@ -1,7 +1,10 @@
-from datetime import date, datetime, time, timedelta, timezone
+import re
 import uuid
-from pydantic import BaseModel
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Any, Literal
+
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, EmailStr, Field, SecretStr, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,9 +16,20 @@ from app.models.events import EventBooking, EventEnquiry, Organization
 from app.models.finance import CashClosing, Expense
 from app.models.operations import Ground, GroundPart, Venue
 from app.models.phase4 import BookingQRCode, Membership, MembershipPlan
-from app.models.saas import AuditLog
+from app.models.saas import AuditLog, Sport
 from app.services.audit_service import record_audit_log
 from app.services.booking_service import create_booking_with_conflict_check
+from app.services.configuration_service import (
+    SETTINGS_SCHEMAS,
+    TenantSettingsUpdate,
+    resolve_owner_settings,
+)
+from app.services.razorpay_gateway import (
+    PaymentGatewayError,
+    PaymentGatewayNotConfigured,
+    RazorpayRouteGateway,
+    get_razorpay_gateway,
+)
 
 router = APIRouter(prefix="/owner", tags=["Owner Operations"])
 
@@ -31,14 +45,26 @@ class GroundUpdate(BaseModel):
     name: str | None = None
     surface_type: str | None = None
     parts_count: int | None = None
-    hourly_rate: float | None = None
+    price_mode: Literal["HOURLY", "DAILY"] | None = None
+    hourly_rate: float | None = Field(default=None, ge=0)
+    daily_rate: float | None = Field(default=None, ge=0)
 
 
 class PricingCreate(BaseModel):
     ground_id: uuid.UUID
     sport_id: uuid.UUID | None = None
-    hourly_rate: float
+    price_mode: Literal["HOURLY", "DAILY"] = "HOURLY"
+    hourly_rate: float | None = Field(default=None, ge=0)
+    daily_rate: float | None = Field(default=None, ge=0)
     whole_ground_rate: float | None = None
+
+    @model_validator(mode="after")
+    def require_selected_rate(self) -> "PricingCreate":
+        if self.price_mode == "HOURLY" and (self.hourly_rate is None or self.hourly_rate <= 0):
+            raise ValueError("A positive hourly_rate is required for hourly pricing")
+        if self.price_mode == "DAILY" and (self.daily_rate is None or self.daily_rate <= 0):
+            raise ValueError("A positive daily_rate is required for daily pricing")
+        return self
 
 
 class CustomerCreate(BaseModel):
@@ -68,6 +94,60 @@ class PaymentCreate(BaseModel):
     amount: float
     method: str = "CASH"
     reference: str | None = None
+
+
+class RoutePayoutOnboarding(BaseModel):
+    legal_business_name: str = Field(min_length=4, max_length=200)
+    business_type: Literal[
+        "individual",
+        "proprietorship",
+        "partnership",
+        "llp",
+        "private_limited",
+        "public_limited",
+        "trust",
+        "society",
+    ]
+    email: EmailStr
+    phone: str = Field(min_length=8, max_length=15, pattern=r"^\+?[0-9]{8,15}$")
+    account_holder_name: str = Field(min_length=4, max_length=120)
+    account_number: SecretStr = Field(repr=False)
+    ifsc: SecretStr = Field(repr=False)
+    pan: SecretStr | None = Field(default=None, repr=False)
+    terms_accepted: bool
+
+    @field_validator("account_number")
+    @classmethod
+    def validate_account_number(cls, value: SecretStr) -> SecretStr:
+        if re.fullmatch(r"[0-9]{5,20}", value.get_secret_value()) is None:
+            raise ValueError("Bank account number must contain 5 to 20 digits.")
+        return value
+
+    @field_validator("ifsc")
+    @classmethod
+    def normalize_ifsc(cls, value: SecretStr) -> SecretStr:
+        normalized = value.get_secret_value().upper()
+        if re.fullmatch(r"[A-Z]{4}0[A-Z0-9]{6}", normalized) is None:
+            raise ValueError("Invalid IFSC code.")
+        return SecretStr(normalized)
+
+    @field_validator("pan")
+    @classmethod
+    def normalize_pan(cls, value: SecretStr | None) -> SecretStr | None:
+        if not value:
+            return value
+        normalized = value.get_secret_value().upper()
+        if re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", normalized) is None:
+            raise ValueError("Invalid PAN.")
+        return SecretStr(normalized)
+
+    @model_validator(mode="after")
+    def validate_onboarding(self) -> "RoutePayoutOnboarding":
+        if not self.terms_accepted:
+            raise ValueError("Razorpay terms must be accepted.")
+        if self.business_type != "individual" and self.pan is None:
+            raise ValueError("PAN is required for registered business types.")
+        return self
 
 
 @router.get("/dashboard")
@@ -188,18 +268,30 @@ async def update_ground_and_pricing(
             select(PricingRule).where(
                 PricingRule.tenant_id == ctx.tenant_id,
                 PricingRule.ground_id == ground.id,
+                PricingRule.sport_id.is_(None),
                 PricingRule.is_active.is_(True),
             )
         )
     ).scalars().first()
-    if body.hourly_rate is not None:
+    if any(value is not None for value in (body.price_mode, body.hourly_rate, body.daily_rate)):
+        price_mode = body.price_mode or (rule.price_mode if rule else "HOURLY")
+        hourly_rate = body.hourly_rate if body.hourly_rate is not None else float(rule.hourly_rate) if rule else 0.0
+        daily_rate = body.daily_rate if body.daily_rate is not None else float(rule.daily_rate) if rule and rule.daily_rate is not None else None
+        if price_mode == "HOURLY" and hourly_rate <= 0:
+            raise TurfOSException(400, "A positive hourly rate is required", "missing_hourly_price")
+        if price_mode == "DAILY" and (daily_rate is None or daily_rate <= 0):
+            raise TurfOSException(400, "A positive daily rate is required", "missing_daily_price")
         if rule:
-            rule.hourly_rate = max(0.0, float(body.hourly_rate))
+            rule.price_mode = price_mode
+            rule.hourly_rate = hourly_rate
+            rule.daily_rate = daily_rate
         else:
             rule = PricingRule(
                 tenant_id=ctx.tenant_id,
                 ground_id=ground.id,
-                hourly_rate=max(0.0, float(body.hourly_rate)),
+                price_mode=price_mode,
+                hourly_rate=hourly_rate,
+                daily_rate=daily_rate,
             )
             db.add(rule)
 
@@ -218,6 +310,8 @@ async def update_ground_and_pricing(
         "surface_type": ground.surface_type,
         "parts_count": ground.parts_count,
         "hourly_rate": float(rule.hourly_rate) if rule else 0.0,
+        "price_mode": rule.price_mode if rule else "HOURLY",
+        "daily_rate": float(rule.daily_rate) if rule and rule.daily_rate is not None else None,
     }
 
 
@@ -227,16 +321,55 @@ async def create_pricing_rule(
     ctx: CurrentContext = Depends(require_permission("grounds.write")),
     db: AsyncSession = Depends(get_db),
 ):
-    rule = PricingRule(
-        tenant_id=ctx.tenant_id,
-        ground_id=body.ground_id,
-        sport_id=body.sport_id,
-        hourly_rate=body.hourly_rate,
-        whole_ground_rate=body.whole_ground_rate,
+    ground = await db.get(Ground, body.ground_id)
+    if not ground or ground.tenant_id != ctx.tenant_id:
+        raise NotFoundException("Ground not found")
+    if body.sport_id:
+        sport = await db.get(Sport, body.sport_id)
+        if not sport or not sport.is_active:
+            raise TurfOSException(400, "Sport is not available", "invalid_sport")
+
+    sport_rule_filter = (
+        PricingRule.sport_id.is_(None)
+        if body.sport_id is None
+        else PricingRule.sport_id == body.sport_id
     )
-    db.add(rule)
+    rule = (
+        await db.execute(
+            select(PricingRule).where(
+                PricingRule.tenant_id == ctx.tenant_id,
+                PricingRule.ground_id == body.ground_id,
+                sport_rule_filter,
+                PricingRule.is_active.is_(True),
+            )
+        )
+    ).scalars().first()
+    if rule is None:
+        rule = PricingRule(
+            tenant_id=ctx.tenant_id,
+            ground_id=body.ground_id,
+            sport_id=body.sport_id,
+            price_mode=body.price_mode,
+            hourly_rate=body.hourly_rate or 0,
+            daily_rate=body.daily_rate,
+            whole_ground_rate=body.whole_ground_rate,
+        )
+        db.add(rule)
+    else:
+        rule.price_mode = body.price_mode
+        if body.hourly_rate is not None:
+            rule.hourly_rate = body.hourly_rate
+        if body.daily_rate is not None:
+            rule.daily_rate = body.daily_rate
+        if body.whole_ground_rate is not None:
+            rule.whole_ground_rate = body.whole_ground_rate
     await db.flush()
-    return {"id": str(rule.id), "hourly_rate": float(rule.hourly_rate)}
+    return {
+        "id": str(rule.id),
+        "price_mode": rule.price_mode,
+        "hourly_rate": float(rule.hourly_rate),
+        "daily_rate": float(rule.daily_rate) if rule.daily_rate is not None else None,
+    }
 
 
 @router.get("/customers")
@@ -456,7 +589,7 @@ async def venues_overview(
 
     ground_list = []
     for g in grounds:
-        rule = (
+        rules = (
             await db.execute(
                 select(PricingRule).where(
                     PricingRule.tenant_id == ctx.tenant_id,
@@ -464,7 +597,8 @@ async def venues_overview(
                     PricingRule.is_active.is_(True),
                 )
             )
-        ).scalars().first()
+        ).scalars().all()
+        rule = next((item for item in rules if item.sport_id is None), rules[0] if rules else None)
         g_bookings = [b for b in bookings if b.ground_id == g.id and b.booking_type != "BLOCK"]
         ground_list.append({
             "id": str(g.id),
@@ -473,6 +607,8 @@ async def venues_overview(
             "surface_type": g.surface_type or "Multi-Sport Turf",
             "parts_count": g.parts_count,
             "hourly_rate": float(rule.hourly_rate) if rule else 0.0,
+            "price_mode": rule.price_mode if rule else "HOURLY",
+            "daily_rate": float(rule.daily_rate) if rule and rule.daily_rate is not None else None,
             "total_bookings": len(g_bookings),
             "completed_games": sum(1 for b in g_bookings if b.status == "COMPLETED"),
             "total_revenue": sum(float(b.final_amount) for b in g_bookings),
@@ -1019,9 +1155,153 @@ async def export_reports_csv(
     )
 
 
-class SettingsUpdate(BaseModel):
-    section: str
-    data: dict
+def _route_account_status(route_details: dict[str, Any], gateway: RazorpayRouteGateway) -> dict[str, Any]:
+    account_status = route_details.get("status", "unknown")
+    product = route_details.get("product_config")
+    product = product if isinstance(product, dict) else {}
+    product_status = product.get("activation_status", "unknown")
+    configuration = product.get("active_configuration")
+    configuration = configuration if isinstance(configuration, dict) else {}
+    accounts = configuration.get("settlement_accounts")
+    settlement = accounts[0] if isinstance(accounts, list) and accounts else {}
+    settlement = settlement if isinstance(settlement, dict) else {}
+    verification = settlement.get("verification_status", "unknown")
+    account_details = settlement.get("bank_account")
+    account_details = account_details if isinstance(account_details, dict) else {}
+    masked_account = account_details.get("account_number", "")
+    last4 = masked_account[-4:] if isinstance(masked_account, str) and masked_account else ""
+    test_pending_is_ready = gateway.config.RAZORPAY_MODE == "test" and verification == "pending"
+    ready = (
+        account_status == "created"
+        and product_status == "activated"
+        and (verification == "verified" or test_pending_is_ready)
+    )
+    return {
+        "payout_status": "READY" if ready else "PENDING",
+        "account_status": account_status,
+        "product_status": product_status,
+        "settlement_status": verification,
+        "account_last4": last4,
+    }
+
+
+@router.get("/payments/route/status")
+async def get_route_payout_status(
+    ctx: CurrentContext = Depends(require_permission("venues.read")),
+    db: AsyncSession = Depends(get_db),
+    gateway: RazorpayRouteGateway = Depends(get_razorpay_gateway),
+):
+    from app.models.tenant import Tenant
+
+    tenant = await db.get(Tenant, ctx.tenant_id)
+    if not tenant:
+        raise NotFoundException("Tenant not found")
+    route_details = (tenant.settings or {}).get("razorpay_route")
+    route_details = route_details if isinstance(route_details, dict) else {}
+    account_id = route_details.get("linked_account_id")
+    if account_id and gateway.configured:
+        try:
+            response = await gateway.fetch_linked_account(account_id)
+        except PaymentGatewayError as exc:
+            raise TurfOSException(502, str(exc), "payout_status_unavailable") from exc
+        route_details = {
+            "linked_account_id": account_id,
+            **_route_account_status(response, gateway),
+        }
+        tenant.settings = {**(tenant.settings or {}), "razorpay_route": route_details}
+
+    payout_status = route_details.get("payout_status", "NOT_CONFIGURED")
+    return {
+        "payout_status": payout_status,
+        "account_last4": route_details.get("account_last4", ""),
+        "account_status": route_details.get("account_status", "not_configured"),
+        "product_status": route_details.get("product_status", "not_configured"),
+        "settlement_status": route_details.get("settlement_status", "not_configured"),
+        "payments_available": payout_status == "READY" and gateway.ready_for_payments,
+    }
+
+
+@router.post("/payments/route/onboard", status_code=201)
+async def onboard_route_payout(
+    body: RoutePayoutOnboarding,
+    ctx: CurrentContext = Depends(require_permission("settings.write")),
+    db: AsyncSession = Depends(get_db),
+    gateway: RazorpayRouteGateway = Depends(get_razorpay_gateway),
+):
+    from app.models.tenant import Tenant
+
+    tenant = await db.get(Tenant, ctx.tenant_id)
+    if not tenant:
+        raise NotFoundException("Tenant not found")
+    route_details = (tenant.settings or {}).get("razorpay_route")
+    route_details = route_details if isinstance(route_details, dict) else {}
+    if route_details.get("linked_account_id"):
+        raise TurfOSException(
+            409,
+            "A payout account is already connected. Contact support to change it.",
+            "payout_account_already_connected",
+        )
+
+    linked_account_request: dict[str, Any] = {
+        "type": "route",
+        "tnc_accepted": True,
+        "reference_id": str(tenant.id),
+        "legal_business_name": body.legal_business_name,
+        "business_type": body.business_type,
+        "email": str(body.email),
+        "phone": body.phone,
+        "settlement_accounts": [
+            {
+                "method": "bank_account",
+                "bank_account": {
+                    "account_number": body.account_number.get_secret_value(),
+                    "beneficiary_name": body.account_holder_name,
+                    "code_type": "ifsc",
+                    "code": body.ifsc.get_secret_value(),
+                    "currency": "INR",
+                    "is_default": True,
+                },
+            }
+        ],
+    }
+    if body.pan:
+        linked_account_request["legal_info"] = {"pan": body.pan.get_secret_value()}
+    idempotency_key = str(uuid.uuid5(uuid.NAMESPACE_URL, f"myturf:route-account:{tenant.id}"))
+    try:
+        response = await gateway.create_linked_account(linked_account_request, idempotency_key)
+    except PaymentGatewayNotConfigured as exc:
+        raise TurfOSException(503, str(exc), "payment_gateway_not_configured") from exc
+    except PaymentGatewayError as exc:
+        raise TurfOSException(502, str(exc), "payout_onboarding_failed") from exc
+
+    linked_account_id = response.get("id")
+    if not isinstance(linked_account_id, str) or not linked_account_id.startswith("acc_"):
+        raise TurfOSException(502, "Razorpay did not return a linked account ID.", "invalid_gateway_response")
+    route_details = {
+        "linked_account_id": linked_account_id,
+        **_route_account_status(response, gateway),
+    }
+    tenant.settings = {**(tenant.settings or {}), "razorpay_route": route_details}
+    await record_audit_log(
+        db,
+        action="payments.route_payout_onboarded",
+        entity_type="tenant",
+        entity_id=str(tenant.id),
+        tenant_id=ctx.tenant_id,
+        actor_user_id=ctx.user.id,
+        new_value={
+            "payout_status": route_details["payout_status"],
+            "account_last4": route_details["account_last4"],
+        },
+    )
+    return {
+        "payout_status": route_details["payout_status"],
+        "account_last4": route_details["account_last4"],
+        "account_status": route_details["account_status"],
+        "product_status": route_details["product_status"],
+        "settlement_status": route_details["settlement_status"],
+        "payments_available": route_details["payout_status"] == "READY" and gateway.ready_for_payments,
+    }
 
 
 @router.get("/settings")
@@ -1033,55 +1313,26 @@ async def get_owner_settings(
     tenant = await db.get(Tenant, ctx.tenant_id)
     if not tenant:
         raise NotFoundException("Tenant not found")
-    s = tenant.settings or {}
-    return {
-        "profile": {
-            "display_name": s.get("display_name") or tenant.name,
-            "tagline": s.get("tagline") or "",
-            "logo_url": s.get("logo_url") or "",
-            "primary_brand_color": s.get("primary_brand_color") or "#18330C",
-            "contact_phone": s.get("contact_phone") or "",
-        },
-        "localization": {
-            "default_language": tenant.default_language,
-            "currency": tenant.currency,
-            "timezone": tenant.timezone,
-        },
-        "booking": s.get("booking", {
-            "default_open_time": "06:00",
-            "default_close_time": "23:00",
-            "slot_duration_minutes": 60,
-            "advance_booking_days": 30,
-            "allow_self_booking": True,
-            "require_owner_approval": False,
-        }),
-        "cancellation": s.get("cancellation", {
-            "cancellation_allowed": True,
-            "free_cancellation_hours": 24,
-            "rescheduling_allowed": True,
-        }),
-        "payments": s.get("payments", {
-            "upi_id": "",
-            "allow_cash": True,
-            "allow_upi": True,
-            "allow_pay_at_venue": True,
-            "advance_percentage": 0,
-        }),
-        "notifications": s.get("notifications", {
-            "email_enabled": True,
-            "in_app_enabled": True,
-            "booking_reminder_hours": 2,
-        }),
-        "subscription": {
-            "status": tenant.status,
-            "slug": tenant.slug,
-        },
-    }
+    settings = resolve_owner_settings(tenant)
+    settings["localization"]["currency"] = tenant.currency
+    route_details = (tenant.settings or {}).get("razorpay_route")
+    route_details = route_details if isinstance(route_details, dict) else {}
+    settings["payments"].update(
+        {
+            "payout_status": route_details.get("payout_status", "NOT_CONFIGURED"),
+            "account_last4": route_details.get("account_last4", ""),
+            "payments_available": (
+                route_details.get("payout_status") == "READY"
+                and get_razorpay_gateway().ready_for_payments
+            ),
+        }
+    )
+    return settings
 
 
 @router.put("/settings")
 async def update_owner_settings(
-    body: SettingsUpdate,
+    body: TenantSettingsUpdate,
     ctx: CurrentContext = Depends(require_permission("settings.write")),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1091,19 +1342,46 @@ async def update_owner_settings(
         raise NotFoundException("Tenant not found")
 
     new_settings = dict(tenant.settings or {})
+    previous_value: dict[str, Any]
+    new_value: dict[str, Any]
     if body.section == "profile":
-        new_settings.update({
-            "display_name": str(body.data.get("display_name", tenant.name))[:60],
-            "tagline": str(body.data.get("tagline", ""))[:100],
-            "logo_url": body.data.get("logo_url", ""),
-            "primary_brand_color": body.data.get("primary_brand_color", "#18330C"),
-            "contact_phone": body.data.get("contact_phone", ""),
-        })
+        profile_schema = SETTINGS_SCHEMAS["profile"]
+        previous_value = profile_schema.model_validate(
+            {
+                "display_name": new_settings.get("display_name") or tenant.name,
+                "tagline": new_settings.get("tagline", ""),
+                "logo_url": new_settings.get("logo_url", ""),
+                "primary_brand_color": new_settings.get("primary_brand_color", "#18330C"),
+                "contact_phone": new_settings.get("contact_phone", ""),
+            }
+        ).model_dump()
+        profile = profile_schema.model_validate({**previous_value, **body.data}).model_dump()
+        new_settings.update(profile)
+        new_value = profile
     elif body.section == "localization":
-        tenant.default_language = body.data.get("default_language", tenant.default_language)
-        tenant.timezone = body.data.get("timezone", tenant.timezone)
-    elif body.section in ("booking", "cancellation", "payments", "notifications"):
-        new_settings[body.section] = body.data
+        previous_value = {
+            "default_language": tenant.default_language,
+            "timezone": tenant.timezone,
+        }
+        localization = SETTINGS_SCHEMAS["localization"].model_validate(
+            {
+                "default_language": tenant.default_language,
+                "timezone": tenant.timezone,
+                **body.data,
+            }
+        ).model_dump()
+        tenant.default_language = localization["default_language"]
+        tenant.timezone = localization["timezone"]
+        new_value = {key: localization[key] for key in body.data}
+    else:
+        current_section = dict(new_settings.get(body.section) or {})
+        section_schema = SETTINGS_SCHEMAS[body.section]
+        previous_value = section_schema.model_validate(current_section).model_dump()
+        updated_section = section_schema.model_validate(
+            {**previous_value, **body.data}
+        ).model_dump()
+        new_settings[body.section] = updated_section
+        new_value = updated_section
 
     tenant.settings = new_settings
     await record_audit_log(
@@ -1113,6 +1391,8 @@ async def update_owner_settings(
         entity_id=str(tenant.id),
         tenant_id=ctx.tenant_id,
         actor_user_id=ctx.user.id,
+        previous_value=previous_value,
+        new_value=new_value,
     )
     return await get_owner_settings(ctx=ctx, db=db)
 
@@ -1640,6 +1920,8 @@ async def calendar_intelligence(
                 )
             )
         ).scalars().first()
+        if rule and rule.price_mode == "DAILY":
+            continue
         rate = float(rule.hourly_rate) * max(1, g.parts_count) if rule else 0.0
         for hr in [17, 18, 19, 20]:
             slot_start = datetime.combine(target_date, time(hr, 0), tzinfo=timezone.utc)

@@ -5,6 +5,7 @@ import { Copy, Plus, Printer, QrCode, Search, Share2, X } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { formatCurrency, formatDateTime } from '@/lib/formatters'
+import { apiFetch } from '@/lib/api'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1'
 
@@ -51,17 +52,17 @@ export const OwnerBookingsPage = () => {
 
   const { data: grounds = [] } = useQuery({
     queryKey: ['owner-grounds'],
-    queryFn: async () => (await fetch(`${API_BASE}/owner/grounds`, { headers })).json(),
+    queryFn: async () => (await apiFetch(`${API_BASE}/owner/grounds`, { headers })).json(),
   })
 
   const { data: bookings = [] } = useQuery<BookingItem[]>({
     queryKey: ['owner-bookings'],
-    queryFn: async () => (await fetch(`${API_BASE}/owner/bookings`, { headers })).json(),
+    queryFn: async () => (await apiFetch(`${API_BASE}/owner/bookings`, { headers })).json(),
   })
 
   const { data: qrCodes = [] } = useQuery({
     queryKey: ['owner-qrs'],
-    queryFn: async () => (await fetch(`${API_BASE}/owner/qr-codes`, { headers })).json(),
+    queryFn: async () => (await apiFetch(`${API_BASE}/owner/qr-codes`, { headers })).json(),
   })
 
   const defaultQr = qrCodes.find((q: { is_active: boolean }) => q.is_active) || qrCodes[0]
@@ -70,7 +71,7 @@ export const OwnerBookingsPage = () => {
   const ensureDefaultQr = useMutation({
     mutationFn: async () => {
       if (defaultQr) return defaultQr
-      const res = await fetch(`${API_BASE}/owner/qr-codes`, {
+      const res = await apiFetch(`${API_BASE}/owner/qr-codes`, {
         method: 'POST',
         headers,
         body: JSON.stringify({ ground_id: null, title: 'Scan to Book Your Game' }),
@@ -89,7 +90,7 @@ export const OwnerBookingsPage = () => {
 
       let customerId: string | null = null
       if (customerName && customerPhone) {
-        const cRes = await fetch(`${API_BASE}/owner/customers`, {
+        const cRes = await apiFetch(`${API_BASE}/owner/customers`, {
           method: 'POST',
           headers,
           body: JSON.stringify({ name: customerName, phone: customerPhone }),
@@ -99,7 +100,7 @@ export const OwnerBookingsPage = () => {
 
       const start = new Date(`${date}T${startHour}:00`)
       const end = new Date(start.getTime() + hours * 3600 * 1000)
-      const bRes = await fetch(`${API_BASE}/owner/bookings`, {
+      const bRes = await apiFetch(`${API_BASE}/owner/bookings`, {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -133,7 +134,7 @@ export const OwnerBookingsPage = () => {
 
   const markPaid = useMutation({
     mutationFn: async (b: BookingItem) => {
-      await fetch(`${API_BASE}/owner/payments`, {
+      await apiFetch(`${API_BASE}/owner/payments`, {
         method: 'POST',
         headers,
         body: JSON.stringify({ booking_id: b.id, amount: b.final_amount, method: 'UPI' }),
@@ -147,7 +148,7 @@ export const OwnerBookingsPage = () => {
 
   const cancelBooking = useMutation({
     mutationFn: async (id: string) => {
-      await fetch(`${API_BASE}/owner/bookings/${id}/cancel`, { method: 'POST', headers })
+      await apiFetch(`${API_BASE}/owner/bookings/${id}/cancel`, { method: 'POST', headers })
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['owner-bookings'] })

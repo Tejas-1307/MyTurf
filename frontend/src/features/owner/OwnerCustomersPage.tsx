@@ -8,6 +8,7 @@ import { FormField } from '@/components/ui/FormField'
 import { FilterSelect, SearchFilter } from '@/components/filters/GlobalFilters'
 import { AppLanguage, formatCurrency, formatDateTime, normalizeLanguage } from '@/lib/formatters'
 import { buildCustomerMessage } from '@/lib/communications'
+import { apiFetch } from '@/lib/api'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1'
 
@@ -50,7 +51,7 @@ export const OwnerCustomersPage = () => {
       const params = new URLSearchParams()
       if (search) params.set('search', search)
       if (segment) params.set('segment', segment)
-      const res = await fetch(`${API_BASE}/owner/customers/intelligence?${params}`, { headers })
+      const res = await apiFetch(`${API_BASE}/owner/customers/intelligence?${params}`, { headers })
       if (!res.ok) throw new Error('Failed to load customers')
       return res.json()
     },
@@ -60,7 +61,7 @@ export const OwnerCustomersPage = () => {
     queryKey: ['customer-profile', selectedCustomerId],
     enabled: Boolean(selectedCustomerId),
     queryFn: async () => {
-      const res = await fetch(`${API_BASE}/owner/customers/${selectedCustomerId}/profile`, { headers })
+      const res = await apiFetch(`${API_BASE}/owner/customers/${selectedCustomerId}/profile`, { headers })
       if (!res.ok) throw new Error('Failed to load profile')
       return res.json()
     },
@@ -69,7 +70,7 @@ export const OwnerCustomersPage = () => {
   const addCustomer = useMutation({
     mutationFn: async (e: React.FormEvent) => {
       e.preventDefault()
-      await fetch(`${API_BASE}/owner/customers`, {
+      await apiFetch(`${API_BASE}/owner/customers`, {
         method: 'POST',
         headers,
         body: JSON.stringify({ name: name || 'Guest', phone, notes }),

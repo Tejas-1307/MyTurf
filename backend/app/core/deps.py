@@ -1,5 +1,6 @@
-from dataclasses import dataclass
 import uuid
+from dataclasses import dataclass
+
 import jwt
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -10,8 +11,8 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.exceptions import ForbiddenException, UnauthorizedException
 from app.core.security import decode_access_token
-from app.core.tenant_context import set_bypass_rls, set_tenant_context
-from app.models.identity import RolePermission, Permission, TenantMembership, User
+from app.core.tenant_context import set_bypass_rls, set_tenant_context, set_user_context
+from app.models.identity import Permission, RolePermission, TenantMembership, User
 
 settings = get_settings()
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -31,9 +32,16 @@ async def get_current_context(
     if not credentials or credentials.credentials in ("", "null", "undefined"):
         if settings.DEBUG:
             # Development-only bypass when login is disabled locally
+            await set_bypass_rls(db, True)
             membership = (
-                await db.execute(select(TenantMembership).where(TenantMembership.is_active.is_(True)))
-            ).scalars().first()
+                (
+                    await db.execute(
+                        select(TenantMembership).where(TenantMembership.is_active.is_(True))
+                    )
+                )
+                .scalars()
+                .first()
+            )
             if membership:
                 user = await db.get(User, membership.user_id)
                 if user:
@@ -43,14 +51,20 @@ async def get_current_context(
                         .where(RolePermission.role_id == membership.role_id)
                     )
                     permissions = set((await db.execute(perm_stmt)).scalars().all())
+                    await set_bypass_rls(db, False)
+                    await set_user_context(db, user.id)
                     await set_tenant_context(db, membership.tenant_id)
-                    return CurrentContext(user=user, tenant_id=membership.tenant_id, permissions=permissions)
+                    return CurrentContext(
+                        user=user, tenant_id=membership.tenant_id, permissions=permissions
+                    )
         raise UnauthorizedException("Missing bearer token")
 
     try:
         payload = decode_access_token(credentials.credentials)
     except jwt.PyJWTError:
         raise UnauthorizedException("Invalid or expired token")
+    if payload.get("type") != "access":
+        raise UnauthorizedException("Invalid token type")
 
     user_id_str = payload.get("sub")
     if not user_id_str:
@@ -64,6 +78,9 @@ async def get_current_context(
     tenant_id = uuid.UUID(tenant_id_str) if tenant_id_str else None
     permissions: set[str] = set()
 
+    if payload.get("principal_type", "tenant") == "player":
+        raise ForbiddenException("Player credentials cannot access tenant administration")
+
     if user.is_super_admin and tenant_id is None:
         await set_bypass_rls(db, True)
         return CurrentContext(user=user, tenant_id=None, permissions={"*"})
@@ -72,6 +89,8 @@ async def get_current_context(
         raise ForbiddenException("No active tenant selected")
 
     # Verify authorized membership in the database (never trust token alone)
+    await set_user_context(db, user.id)
+    await set_tenant_context(db, tenant_id)
     stmt = select(TenantMembership).where(
         TenantMembership.user_id == user.id,
         TenantMembership.tenant_id == tenant_id,
@@ -89,9 +108,28 @@ async def get_current_context(
     )
     permissions = set((await db.execute(perm_stmt)).scalars().all())
 
-    # Establish PostgreSQL transaction-scoped RLS context
-    await set_tenant_context(db, tenant_id)
     return CurrentContext(user=user, tenant_id=tenant_id, permissions=permissions)
+
+
+async def get_current_player(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    if not credentials or credentials.credentials in ("", "null", "undefined"):
+        raise UnauthorizedException("Missing bearer token")
+    try:
+        payload = decode_access_token(credentials.credentials)
+        if payload.get("type") != "access" or payload.get("principal_type") != "player":
+            raise UnauthorizedException("Player sign-in is required")
+        user_id = uuid.UUID(payload["sub"])
+    except (jwt.PyJWTError, KeyError, TypeError, ValueError) as exc:
+        raise UnauthorizedException("Invalid or expired player token") from exc
+
+    user = await db.get(User, user_id)
+    if not user or not user.is_active:
+        raise UnauthorizedException("User account is inactive or missing")
+    await set_user_context(db, user.id)
+    return user
 
 
 def require_super_admin():
@@ -99,6 +137,7 @@ def require_super_admin():
         if not ctx.user.is_super_admin:
             raise ForbiddenException("Super Admin access required")
         return ctx
+
     return _checker
 
 
@@ -107,4 +146,5 @@ def require_permission(permission_code: str):
         if "*" in ctx.permissions or permission_code in ctx.permissions:
             return ctx
         raise ForbiddenException(f"Missing required permission: {permission_code}")
+
     return _checker

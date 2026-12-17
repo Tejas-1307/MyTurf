@@ -6,6 +6,7 @@ import { AlertCircle, Calendar, IndianRupee, MapPin, Plus } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { formatCurrency, formatDate, formatTime } from '@/lib/formatters'
+import { apiFetch } from '@/lib/api'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1'
 
@@ -53,7 +54,7 @@ export const OwnerDashboard = () => {
     queryFn: async () => {
       const params = new URLSearchParams({ start_date: range.start, end_date: range.end })
       if (venueId) params.set('venue_id', venueId)
-      const res = await fetch(`${API_BASE}/owner/dashboard/command-center?${params}`, { headers })
+      const res = await apiFetch(`${API_BASE}/owner/dashboard/command-center?${params}`, { headers })
       if (!res.ok) throw new Error('Failed to load command center')
       return res.json()
     },

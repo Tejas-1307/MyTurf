@@ -15,6 +15,7 @@ import { OwnerMembershipsPage } from '@/features/owner/OwnerMembershipsPage'
 import { OwnerEventsPage } from '@/features/owner/OwnerEventsPage'
 import { OwnerSettingsPage } from '@/features/owner/OwnerSettingsPage'
 import { CustomerBookingPage } from '@/features/booking/CustomerBookingPage'
+import { PublicHomePage, TurfDirectoryPage } from '@/features/booking/PublicHomePage'
 import { Card } from '@/components/ui/Card'
 
 const PlaceholderPage = ({ titleKey }: { titleKey: string }) => {
@@ -55,9 +56,11 @@ export function App() {
           <Route path="settings" element={<OwnerSettingsPage />} />
         </Route>
 
+        <Route path="/" element={<PublicHomePage />} />
+        <Route path="/directory" element={<TurfDirectoryPage />} />
         <Route path="/book/:slug" element={<CustomerBookingPage />} />
         <Route path="/q/:token" element={<CustomerBookingPage />} />
-        <Route path="*" element={<Navigate to="/owner/dashboard" replace />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
   )

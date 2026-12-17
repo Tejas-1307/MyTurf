@@ -17,6 +17,7 @@ from app.models.bookings import (
     Booking,
     BookingPart,
     BookingPayment,
+    BookingPaymentOrder,
 )
 from app.models.phase4 import (
     WebhookEvent,

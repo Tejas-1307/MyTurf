@@ -1,5 +1,9 @@
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.tenant import Tenant
 
 
 @pytest.mark.asyncio
@@ -42,3 +46,24 @@ async def test_three_tenants_isolation(client: AsyncClient):
     assert len(names_b) == 1
     assert "Baner Sports Hub" in names_b[0]
     assert "Kothrud Arena Turf" not in names_b[0]
+
+
+@pytest.mark.asyncio
+async def test_seeded_tenants_have_distinct_booking_configuration(
+    client: AsyncClient, db_session: AsyncSession
+):
+    tenants = (
+        (
+            await db_session.execute(
+                select(Tenant).where(
+                    Tenant.slug.in_(["kothrud-arena", "baner-sports", "viman-kickoff"])
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    bookings = [tenant.settings["booking"] for tenant in tenants]
+    assert len(bookings) == 3
+    assert len({settings["default_open_time"] for settings in bookings}) == 3
+    assert len({settings["advance_booking_days"] for settings in bookings}) == 3

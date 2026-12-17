@@ -4,16 +4,18 @@ services:
     container_name: turfos_postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: turfos
-      POSTGRES_PASSWORD: turfos_dev_password
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-turfos}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-turfos_dev_password}
       POSTGRES_DB: turfos
+      APP_DB_USER: ${APP_DB_USER:-turfos_app}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-turfos_app_dev_password}
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U turfos -d turfos"]
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -30,6 +32,31 @@ services:
       timeout: 5s
       retries: 5
 
+  db-provisioner:
+    image: postgres:16-alpine
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        PGPASSWORD="$${POSTGRES_ADMIN_PASSWORD}" psql
+        -h postgres -U "$${POSTGRES_ADMIN_USER}" -d "$${POSTGRES_DB}"
+        -v ON_ERROR_STOP=1
+        -v app_db_user="$${APP_DB_USER}"
+        -v app_db_password="$${APP_DB_PASSWORD}"
+        -v admin_db_user="$${POSTGRES_ADMIN_USER}"
+        -v database_name="$${POSTGRES_DB}"
+        -f /provision_app_role.sql
+    environment:
+      POSTGRES_ADMIN_USER: ${POSTGRES_ADMIN_USER:-turfos}
+      POSTGRES_ADMIN_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-turfos_dev_password}
+      POSTGRES_DB: turfos
+      APP_DB_USER: ${APP_DB_USER:-turfos_app}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-turfos_app_dev_password}
+    volumes:
+      - ./infra/postgres/provision_app_role.sql:/provision_app_role.sql:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   backend:
     build:
       context: ./backend
@@ -39,8 +66,8 @@ services:
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgresql+asyncpg://turfos:turfos_dev_password@postgres:5432/turfos
-      DATABASE_SYNC_URL: postgresql+psycopg://turfos:turfos_dev_password@postgres:5432/turfos
+      DATABASE_URL: postgresql+asyncpg://${APP_DB_USER:-turfos_app}:${APP_DB_PASSWORD:-turfos_app_dev_password}@postgres:5432/turfos
+      DATABASE_SYNC_URL: postgresql+psycopg://${POSTGRES_ADMIN_USER:-turfos}:${POSTGRES_ADMIN_PASSWORD:-turfos_dev_password}@postgres:5432/turfos
       REDIS_URL: redis://redis:6379/0
       CELERY_BROKER_URL: redis://redis:6379/1
       CELERY_RESULT_BACKEND: redis://redis:6379/2
@@ -49,6 +76,50 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+      db-provisioner:
+        condition: service_completed_successfully
+
+  celery-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: turfos_celery_worker
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${APP_DB_USER:-turfos_app}:${APP_DB_PASSWORD:-turfos_app_dev_password}@postgres:5432/turfos
+      DATABASE_SYNC_URL: postgresql+psycopg://${POSTGRES_ADMIN_USER:-turfos}:${POSTGRES_ADMIN_PASSWORD:-turfos_dev_password}@postgres:5432/turfos
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+    command: ["celery", "-A", "app.celery_app:celery_app", "worker", "--loglevel=INFO"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      db-provisioner:
+        condition: service_completed_successfully
+
+  celery-beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: turfos_celery_beat
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${APP_DB_USER:-turfos_app}:${APP_DB_PASSWORD:-turfos_app_dev_password}@postgres:5432/turfos
+      DATABASE_SYNC_URL: postgresql+psycopg://${POSTGRES_ADMIN_USER:-turfos}:${POSTGRES_ADMIN_PASSWORD:-turfos_dev_password}@postgres:5432/turfos
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+    command: ["celery", "-A", "app.celery_app:celery_app", "beat", "--loglevel=INFO"]
+    depends_on:
       redis:
         condition: service_healthy
 
@@ -72,9 +143,13 @@ services:
       - "443:443"
     volumes:
       - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
     depends_on:
       - backend
       - frontend
 
 volumes:
   postgres_data:
+  caddy_data:
+  caddy_config:

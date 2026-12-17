@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Card } from '@/components/ui/Card'
+import { apiFetch } from '@/lib/api'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1'
 
@@ -10,7 +11,7 @@ export const SuperAdminDashboard = () => {
   const { data, isLoading } = useQuery({
     queryKey: ['super-admin-dashboard'],
     queryFn: async () => {
-      const res = await fetch(`${API_BASE}/super-admin/dashboard`, {
+      const res = await apiFetch(`${API_BASE}/super-admin/dashboard`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       })
       if (!res.ok) throw new Error(t('validation.loadFailed'))

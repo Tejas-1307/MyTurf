@@ -6,6 +6,7 @@ import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { FormField } from '@/components/ui/FormField'
 import { formatCurrency, formatDateTime } from '@/lib/formatters'
+import { apiFetch } from '@/lib/api'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1'
 
@@ -43,7 +44,7 @@ export const OwnerFinancePage = () => {
   const { data, isLoading } = useQuery({
     queryKey: ['finance-overview'],
     queryFn: async () => {
-      const res = await fetch(`${API_BASE}/owner/finance/overview`, { headers })
+      const res = await apiFetch(`${API_BASE}/owner/finance/overview`, { headers })
       if (!res.ok) throw new Error('Failed to load finance overview')
       return res.json()
     },
@@ -53,7 +54,7 @@ export const OwnerFinancePage = () => {
     mutationFn: async (e: React.FormEvent) => {
       e.preventDefault()
       if (!collectTarget) return
-      await fetch(`${API_BASE}/owner/payments`, {
+      await apiFetch(`${API_BASE}/owner/payments`, {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -76,7 +77,7 @@ export const OwnerFinancePage = () => {
   const addExpense = useMutation({
     mutationFn: async (e: React.FormEvent) => {
       e.preventDefault()
-      await fetch(`${API_BASE}/owner/finance/expenses`, {
+      await apiFetch(`${API_BASE}/owner/finance/expenses`, {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -99,7 +100,7 @@ export const OwnerFinancePage = () => {
   const saveClosing = useMutation({
     mutationFn: async (e: React.FormEvent) => {
       e.preventDefault()
-      await fetch(`${API_BASE}/owner/finance/cash-closing`, {
+      await apiFetch(`${API_BASE}/owner/finance/cash-closing`, {
         method: 'POST',
         headers,
         body: JSON.stringify({
